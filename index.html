@@ -125,6 +125,14 @@
   .crown.pending{opacity:.5;border-style:dashed;background:rgba(20,26,46,.6);border-color:var(--line)}
   .crown.pending .label,.crown.pending .who{color:var(--muted)}
 
+  .bracket.delim-mode{display:block;min-width:100%}
+  .delim-root{display:flex;flex-direction:column;gap:24px}
+  .delim-band .band-label{font-family:Cinzel,serif;font-weight:700;font-size:16px;margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .delim-band .band-label .tag{font-family:Inter,sans-serif;font-weight:500;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  .delim-band .band-scroll{overflow-x:auto;overflow-y:hidden;padding-bottom:8px}
+  .bracket-row{display:flex;gap:46px;min-width:max-content;align-items:flex-start}
+  .delim-band .round{justify-content:flex-start;gap:14px;padding-top:22px}
+
   .bracket.swiss-mode{display:block;min-width:100%}
   .swiss-wrap{display:grid;grid-template-columns:1.4fr .9fr;gap:18px;align-items:start}
   @media(max-width:820px){.swiss-wrap{grid-template-columns:1fr}}
@@ -260,6 +268,7 @@
 (function(){
   "use strict";
   var MANA = ["#f4e9c8","#3da9fc","#9d5cff","#e84855","#2fbf71"]; // W U B R G
+  var BYE = "__BYE__";
 
   var store = {
     get:function(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } },
@@ -297,6 +306,11 @@
       ok:function(c){ return c>=2; },
       lock:function(c){ return "Need at least 2 players"; },
       shape:function(c){ var s=nextPow2(c),b=s-c; return c+" players, bracket of "+s+", "+log2(s)+(log2(s)===1?" round":" rounds")+(b>0?(", "+b+(b===1?" bye":" byes")):""); }
+    },
+    { key:"doubelim", name:"Double Elimination", sub:"Winners and losers brackets",
+      ok:function(c){ return c>=4; },
+      lock:function(c){ return "Need at least 4 players"; },
+      shape:function(c){ var s=nextPow2(c); return c+" players, bracket of "+s+", winners and losers brackets, grand final with reset"; }
     },
     { key:"2hg", name:"Two-Headed Giant", sub:"Teams of 2, single elimination",
       ok:function(c){ return c>=4 && c%2===0; },
@@ -396,7 +410,14 @@
     var fmt=FORMATS.filter(function(f){ return f.key===state.format; })[0];
     if(!fmt.ok(ps.length)){ flashName(fmt.lock(ps.length)); return; }
 
-    if(state.format==="draft"){
+    if(state.format==="doubelim"){
+      var orderE=ps.slice(); if(state.seed==="shuffle") shuffle(orderE);
+      state.colorMap=playerColors();
+      state.delim=buildDelim(orderE); state.mode="delim"; state.rounds=null; state.stages=null; state.swiss=null;
+      resolveDelim();
+      elTitle.innerHTML='Double Elimination<span class="sub">'+orderE.length+' players</span>';
+      elFooter.textContent="Tap a winner. Losers drop to the lower bracket. The grand final can reset.";
+    } else if(state.format==="draft"){
       var orderD=ps.slice(); if(state.seed==="shuffle") shuffle(orderD);
       state.colorMap=playerColors();
       state.swiss={ players:orderD, target:recRounds(orderD.length), rounds:[ pairFirst(orderD) ], view:0, byesGiven:{} };
@@ -498,9 +519,11 @@
   function show(){ elSetup.hidden=true; elStage.hidden=false; render(); window.scrollTo({top:elStage.offsetTop-16,behavior:"smooth"}); }
 
   function render(){
-    [].slice.call(elBracket.querySelectorAll(".round,.podstage,.championcol,.swiss-wrap")).forEach(function(n){ n.remove(); });
+    [].slice.call(elBracket.querySelectorAll(".round,.podstage,.championcol,.swiss-wrap,.delim-root")).forEach(function(n){ n.remove(); });
     elBracket.classList.toggle("swiss-mode", state.mode==="swiss");
-    if(state.mode==="swiss") renderSwiss();
+    elBracket.classList.toggle("delim-mode", state.mode==="delim");
+    if(state.mode==="delim") renderDelim();
+    else if(state.mode==="swiss") renderSwiss();
     else if(state.mode==="pods") renderPods();
     else renderBracket();
   }
@@ -763,6 +786,116 @@
     return box;
   }
 
+  // ---------- double elimination engine ----------
+  function buildDelim(entities){
+    var size=nextPow2(entities.length), k=log2(size);
+    var seeds=entities.slice(); while(seeds.length<size) seeds.push(BYE);
+    var matches=[];
+    function mk(br,round,label,A,B){ var id=br+round+"_"+matches.length; matches.push({id:id,br:br,round:round,label:label,A:A,B:B,a:null,b:null,winnerName:null}); return id; }
+    var wb=[null,[]];
+    for(var i=0;i<size/2;i++) wb[1].push(mk("W",1,"WB R1",{seed:seeds[i]},{seed:seeds[size-1-i]}));
+    for(var r=2;r<=k;r++){ wb[r]=[]; var prev=wb[r-1];
+      for(var i2=0;i2<prev.length/2;i2++) wb[r].push(mk("W",r,r===k?"WB Final":"WB R"+r,{winnerOf:prev[2*i2]},{winnerOf:prev[2*i2+1]})); }
+    var lb=[null,[]];
+    var l1=wb[1].map(function(id){ return {loserOf:id}; });
+    for(var i3=0;i3<l1.length/2;i3++) lb[1].push(mk("L",1,"LB R1",l1[2*i3],l1[2*i3+1]));
+    var total=2*k-2;
+    for(var r2=2;r2<=total;r2++){ lb[r2]=[]; var prevL=lb[r2-1];
+      if(r2%2===0){ var t=r2/2+1, drops=wb[t], isFinal=(r2===total);
+        for(var i4=0;i4<prevL.length;i4++) lb[r2].push(mk("L",r2,isFinal?"LB Final":"LB R"+r2,{winnerOf:prevL[i4]},{loserOf:drops[drops.length-1-i4]}));
+      } else { for(var i5=0;i5<prevL.length/2;i5++) lb[r2].push(mk("L",r2,"LB R"+r2,{winnerOf:prevL[2*i5]},{winnerOf:prevL[2*i5+1]})); }
+    }
+    var lbFinal=lb[total][0];
+    var gf1=mk("GF",1,"Grand Final",{winnerOf:wb[k][0]},{winnerOf:lbFinal});
+    var gf2=mk("GF",2,"Grand Final reset",{winnerOf:wb[k][0]},{winnerOf:lbFinal});
+    return { matches:matches, size:size, k:k, total:total, gf1:gf1, gf2:gf2 };
+  }
+  function delimById(){ var m={}; state.delim.matches.forEach(function(x){ m[x.id]=x; }); return m; }
+  function resolveDelim(){
+    var byId=delimById();
+    function val(slot){
+      if(slot.seed!==undefined) return slot.seed;
+      if(slot.winnerOf!==undefined) return byId[slot.winnerOf].winnerName;
+      var m=byId[slot.loserOf]; if(m.winnerName===null) return null; return (m.a===m.winnerName?m.b:m.a);
+    }
+    var changed=true,guard=0;
+    while(changed && guard++<300){ changed=false;
+      state.delim.matches.forEach(function(m){
+        var a=val(m.A), b=val(m.B);
+        if(a!==m.a){ m.a=a; changed=true; } if(b!==m.b){ m.b=b; changed=true; }
+        if(m.winnerName!==null && m.winnerName!==a && m.winnerName!==b){ m.winnerName=null; changed=true; }
+        if(m.winnerName===null && a!==null && b!==null){
+          if(a===BYE && b!==BYE){ m.winnerName=b; changed=true; }
+          else if(b===BYE && a!==BYE){ m.winnerName=a; changed=true; }
+          else if(a===BYE && b===BYE){ m.winnerName=BYE; changed=true; }
+        }
+      });
+    }
+  }
+  function setDelimWinner(id,name){ var m=delimById()[id]; if(!m) return; m.winnerName=name; resolveDelim(); persist(); render(); sparkName(name); }
+  function delimChampion(){ var by=delimById(), g1=by[state.delim.gf1]; if(g1.winnerName===null) return null; if(g1.winnerName===g1.a) return g1.a; return by[state.delim.gf2].winnerName; }
+  function delimReset(){ var g1=delimById()[state.delim.gf1]; return g1.winnerName!==null && g1.winnerName===g1.b; }
+
+  function renderDelim(){
+    resolveDelim();
+    var D=state.delim, by=delimById();
+    var root=document.createElement("div"); root.className="delim-root";
+
+    root.appendChild(delimBand("Winners Bracket","seeds drop to the lower bracket on a loss", wbColumns()));
+    root.appendChild(delimBand("Lower Bracket","one more loss ends the run", lbColumns()));
+
+    var gfMatches=[ by[D.gf1] ];
+    if(delimReset()) gfMatches.push(by[D.gf2]);
+    var gfRow=document.createElement("div"); gfRow.className="bracket-row";
+    gfMatches.forEach(function(m){ gfRow.appendChild(delimColumn(m.label, [m])); });
+    var champ=delimChampion();
+    gfRow.appendChild(crownCol(champ));
+    var gfBand=document.createElement("div"); gfBand.className="delim-band";
+    var gl=document.createElement("div"); gl.className="band-label"; gl.innerHTML='Grand Final<span class="tag">winners side needs one win, lower side needs two</span>';
+    var gs=document.createElement("div"); gs.className="band-scroll"; gs.appendChild(gfRow);
+    gfBand.appendChild(gl); gfBand.appendChild(gs);
+    root.appendChild(gfBand);
+
+    elBracket.appendChild(root);
+    afterRender(champ,false);
+
+    function wbColumns(){ var cols=[]; for(var r=1;r<=D.k;r++){ var ms=D.matches.filter(function(m){ return m.br==="W"&&m.round===r; }); cols.push(delimColumn(ms[0].label, ms)); } return cols; }
+    function lbColumns(){ var cols=[]; for(var r=1;r<=D.total;r++){ var ms=D.matches.filter(function(m){ return m.br==="L"&&m.round===r; }); if(ms.length) cols.push(delimColumn(ms[0].label, ms)); } return cols; }
+  }
+  function delimBand(title, tag, columns){
+    var band=document.createElement("div"); band.className="delim-band";
+    var lab=document.createElement("div"); lab.className="band-label"; lab.innerHTML=esc(title)+'<span class="tag">'+esc(tag)+'</span>';
+    var sc=document.createElement("div"); sc.className="band-scroll";
+    var row=document.createElement("div"); row.className="bracket-row";
+    columns.forEach(function(c){ row.appendChild(c); });
+    sc.appendChild(row); band.appendChild(lab); band.appendChild(sc); return band;
+  }
+  function delimColumn(label, ms){
+    var col=document.createElement("div"); col.className="round";
+    var lab=document.createElement("div"); lab.className="round-label"; lab.textContent=label; col.appendChild(lab);
+    ms.forEach(function(m){ col.appendChild(matchElD(m)); });
+    return col;
+  }
+  function matchElD(m){ var e=document.createElement("div"); e.className="match"; e.appendChild(slotElD(m,"a")); e.appendChild(slotElD(m,"b")); return e; }
+  function slotElD(m,side){
+    var name=m[side], d=document.createElement("div"); d.className="slot";
+    if(name===null){ d.classList.add("empty"); d.innerHTML='<span class="dot" style="background:transparent"></span><span class="nm">Awaiting</span>'; return d; }
+    if(name===BYE){ d.classList.add("bye"); d.innerHTML='<span class="dot" style="background:transparent"></span><span class="nm">Bye</span>'; return d; }
+    var c=state.colorMap[name]||"#9aa6cf";
+    if(m.winnerName===name) d.classList.add("win"); else if(m.winnerName && m.winnerName!==BYE) d.classList.add("lose");
+    d.innerHTML='<span class="dot" style="background:'+c+';color:'+c+'"></span><span class="nm">'+esc(name)+'</span><span class="check">&#10003;</span>';
+    d.onclick=function(){ setDelimWinner(m.id,name); };
+    return d;
+  }
+  function crownCol(champ){
+    var col=document.createElement("div"); col.className="championcol";
+    var crown=document.createElement("div");
+    if(champ && champ!==BYE){ crown.className="crown"; var c=state.colorMap[champ]||"#e8b84b";
+      crown.innerHTML='<div class="sym">&#9819;</div><div class="label">Champion</div><div class="who" style="color:'+c+'">'+esc(champ)+'</div>';
+    } else { crown.className="crown pending"; crown.innerHTML='<div class="sym">&#9818;</div><div class="label">Champion</div><div class="who">Undecided</div>'; }
+    col.appendChild(crown); return col;
+  }
+
   // ---------- connectors (bracket mode) ----------
   function drawLines(){
     if(state.mode!=="bracket"||!state.rounds) return;
@@ -792,13 +925,13 @@
   window.addEventListener("resize",drawLines);
 
   // ---------- persistence ----------
-  function persist(){ store.set("gauntlet",{ players:state.players,size:state.size,customSize:state.customSize,seed:state.seed,format:state.format,mode:state.mode,rounds:state.rounds,stages:state.stages,swiss:state.swiss,colorMap:state.colorMap,title:elTitle.innerHTML }); }
+  function persist(){ store.set("gauntlet",{ players:state.players,size:state.size,customSize:state.customSize,seed:state.seed,format:state.format,mode:state.mode,rounds:state.rounds,stages:state.stages,swiss:state.swiss,delim:state.delim,colorMap:state.colorMap,title:elTitle.innerHTML }); }
   function restore(){
     var s=store.get("gauntlet");
     renderChips();
     if(s && s.mode){
       state.players=s.players||[]; state.size=s.size||"auto"; state.customSize=s.customSize||8; state.seed=s.seed||"entered";
-      state.format=s.format||"duel"; state.mode=s.mode; state.rounds=s.rounds; state.stages=s.stages; state.swiss=s.swiss; state.colorMap=s.colorMap||{};
+      state.format=s.format||"duel"; state.mode=s.mode; state.rounds=s.rounds; state.stages=s.stages; state.swiss=s.swiss; state.delim=s.delim; state.colorMap=s.colorMap||{};
       if(s.title) elTitle.innerHTML=s.title;
       renderChips(); renderAdvisor(); show();
     } else { renderAdvisor(); }

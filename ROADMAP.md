@@ -51,7 +51,7 @@ Goal: cover the rest of a real MTG event.
 
 - Best of three match tracking: record game wins per match (2 to 0, 2 to 1), feed game win percent into standings as the deeper tiebreaker.
 - Round robin format (everyone plays everyone, standings decide the winner). Good for 4 to 6 player pods.
-- Double elimination bracket option for Duel and 2HG (losers bracket plus grand final).
+- Double elimination (winners bracket, losers bracket, grand final with reset): DONE. Remaining work is best of three results and a full standard losers bracket seeding table to guarantee no early rematch.
 - Manual seeding and manual 2HG team assignment (drag or pick).
 - Sealed and cube support are deck building formats, not play structures, so they map onto Draft (Swiss then cut). Add them as labels with the same Swiss engine if Paul wants them surfaced.
 
