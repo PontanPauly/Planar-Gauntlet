@@ -1,0 +1,26 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor and IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# Logs
+*.log
+npm-debug.log*
+
+# Dependencies and build output (none today, here for future phases)
+node_modules/
+dist/
+.next/
+
+# Vercel
+.vercel/
+
+# Environment
+.env
+.env.*
+!.env.example
